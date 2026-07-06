@@ -1,66 +1,127 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { SoundDrop } from "@/components/SoundDrop";
+import { SystemCard } from "@/components/SystemCard";
+import { Navigator } from "@/components/Navigator";
+import { Discoveries } from "@/components/Discoveries";
+import { generateSystem, type SolarSystem } from "@/lib/universe/systemGenerator";
+import { galaxyFromRecords, systemPosition } from "@/lib/universe/galaxyGenerator";
+import { loadRecords, type SoundRecord } from "@/lib/store/persistence";
+import { computeLinks } from "@/lib/universe/similarity";
+import type { LiveLevels } from "@/lib/audio/live";
+import type { UniverseSystem } from "@/components/Universe";
+
+const Universe = dynamic(
+  () => import("@/components/Universe").then((m) => m.Universe),
+  { ssr: false }
+);
+
+interface Entry extends UniverseSystem {
+  record: SoundRecord;
+}
 
 export default function Home() {
+  const [records, setRecords] = useState<SoundRecord[]>([]);
+  const [focusSeed, setFocusSeed] = useState<string | null>(null);
+  const [overview, setOverview] = useState(false);
+  const [live, setLive] = useState<LiveLevels | null>(null);
+  const [warpKey, setWarpKey] = useState(0);
+
+  // Rebuild everything from persisted records — the universe never forgets.
+  useEffect(() => {
+    const loaded = loadRecords();
+    setRecords(loaded);
+    // Fly to the most recent system so returning visitors arrive somewhere.
+    if (loaded.length > 0) setFocusSeed(loaded[loaded.length - 1].seedHex);
+  }, []);
+
+  // The galaxy's shape is an aggregate of every contribution, and each system
+  // lives at a deterministic slot inside that structure.
+  const { galaxy, entries } = useMemo(() => {
+    const galaxy = galaxyFromRecords(records);
+    const now = Date.now();
+    const entries: Entry[] = records.map((record, i) => {
+      const system = generateSystem(record.features, record.seedHex);
+      if (galaxy) system.position = systemPosition(galaxy, i, record.seedHex);
+      return { record, system, epoch: (now - record.createdAt) / 1000 };
+    });
+    return { galaxy, entries };
+  }, [records]);
+
+  // The similarity layer: kinships and wormholes across all systems.
+  const links = useMemo(
+    () =>
+      computeLinks(
+        entries.map((e) => ({
+          seedHex: e.system.seedHex,
+          features: e.record.features,
+          position: e.system.position,
+        }))
+      ),
+    [entries]
+  );
+
+  const handleWarp = useCallback((seedHex: string) => {
+    setFocusSeed(seedHex);
+    setOverview(false);
+    setWarpKey((k) => k + 1); // instant travel, not a lerp
+  }, []);
+
+  const handleBorn = useCallback((_system: SolarSystem, record: SoundRecord) => {
+    setRecords((prev) =>
+      prev.some((r) => r.seedHex === record.seedHex) ? prev : [...prev, record]
+    );
+    setFocusSeed(record.seedHex);
+    setOverview(false);
+  }, []);
+
+  const handleSelect = useCallback((seedHex: string) => {
+    setFocusSeed(seedHex);
+    setOverview(false);
+  }, []);
+
+  const focused = entries.find((e) => e.record.seedHex === focusSeed);
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main>
+      <Universe
+        systems={entries}
+        galaxy={galaxy}
+        focusSeed={overview ? null : focusSeed}
+        overview={overview}
+        live={live}
+        links={links}
+        warpKey={warpKey}
+        onSelect={handleSelect}
+        onWarp={handleWarp}
+      />
+      <SoundDrop onBorn={handleBorn} onLive={setLive} />
+      <Discoveries
+        entries={entries.map((e) => ({ system: e.system, createdAt: e.record.createdAt }))}
+        links={links}
+        onSelect={handleSelect}
+      />
+      {galaxy && (
+        <Navigator
+          galaxy={galaxy}
+          entries={entries.map((e) => ({ system: e.system, createdAt: e.record.createdAt }))}
+          focusSeed={focusSeed}
+          onSelect={handleSelect}
+          onOverview={() => {
+            setOverview(true);
+            setFocusSeed(null);
+          }}
         />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.tsx file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      )}
+      {focused && !overview && !live && (
+        <SystemCard
+          system={focused.system}
+          bornAt={focused.record.createdAt}
+          onClose={() => setFocusSeed(null)}
+        />
+      )}
+    </main>
   );
 }
