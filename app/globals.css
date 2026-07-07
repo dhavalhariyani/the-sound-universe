@@ -219,18 +219,65 @@ body {
   margin-top: 2px;
 }
 
-/* --- discoveries --- */
+/* --- top-right stack: account badge, claim banner, discoveries --- */
+/* A flex column so variable-height children (the claim banner disappears on
+   dismiss, discoveries only appears once something's been found) never
+   overlap — no child guesses another's height via a fixed top offset. */
 
-.discoveries {
+.top-right-stack {
   position: absolute;
   top: 24px;
   right: 24px;
-  pointer-events: auto;
+  z-index: 12;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
-  z-index: 11;
+  pointer-events: none;
+}
+
+.top-right-stack > * {
+  pointer-events: auto;
+}
+
+.account-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.account-menu {
+  width: auto;
+  min-width: 120px;
+}
+
+.claim-banner {
+  max-width: 260px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(140, 160, 255, 0.25);
+  background: rgba(8, 11, 32, 0.7);
+  backdrop-filter: blur(14px);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: rise 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.claim-banner .actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* --- discoveries --- */
+
+.discoveries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
 }
 
 .discoveries .nav-panel {

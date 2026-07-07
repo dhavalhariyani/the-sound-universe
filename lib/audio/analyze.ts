@@ -1,10 +1,12 @@
 /**
- * Deterministic audio analysis.
- *
- * Decodes audio to PCM at a fixed sample rate and runs our own DFT-based
- * feature extraction over it. No AnalyserNode, no realtime timing — the same
- * file always produces the same AudioFeatures, which is the root of the
- * universe's determinism guarantee.
+ * Deterministic audio analysis: shared types, the pure feature-extraction
+ * math, and seed hashing. Decoding itself happens server-side only (see
+ * lib/audio/analyzeServer.ts) — every browser's decodeAudioData resamples
+ * slightly differently, so a browser-side decode path here would risk the
+ * same sound producing different features depending on who uploaded it.
+ * No AnalyserNode, no realtime timing — the same file always produces the
+ * same AudioFeatures, which is the root of the universe's determinism
+ * guarantee.
  */
 
 export interface AudioFeatures {
@@ -38,39 +40,24 @@ export interface AnalyzedAudio {
   seedHex: string;
 }
 
-const SAMPLE_RATE = 22050;
+/** Shared by the browser and server decode paths so both feed extractFeatures identically. */
+export const SAMPLE_RATE = 22050;
 const FRAME = 2048;
 const HOP = 1024;
 const SILENCE_RMS = 0.004;
 
-export async function analyzeAudio(file: Blob): Promise<AnalyzedAudio> {
-  const bytes = await file.arrayBuffer();
+/** SHA-256 hex of raw bytes — identical in browser and Node (both expose WebCrypto). */
+export async function hashSeed(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const seedHex = [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  const pcm = await decodeToMono(bytes.slice(0), SAMPLE_RATE);
-  const features = extractFeatures(pcm, SAMPLE_RATE);
-  return { features, seedHex };
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function decodeToMono(bytes: ArrayBuffer, rate: number): Promise<Float32Array> {
-  // Probe decode to learn duration, then re-decode at the fixed rate.
-  const probe = new OfflineAudioContext(1, rate, rate);
-  const probeBuf = await probe.decodeAudioData(bytes.slice(0));
-  const length = Math.max(1, Math.ceil(probeBuf.duration * rate));
-  const ctx = new OfflineAudioContext(1, length, rate);
-  const buf = await ctx.decodeAudioData(bytes);
-  const src = ctx.createBufferSource();
-  src.buffer = buf;
-  src.connect(ctx.destination);
-  src.start();
-  const rendered = await ctx.startRendering();
-  return rendered.getChannelData(0);
-}
-
-function extractFeatures(pcm: Float32Array, rate: number): AudioFeatures {
+/**
+ * Environment-agnostic: pure math over already-decoded PCM. Shared by the
+ * browser (analyzeAudio below) and server (analyzeServer.ts) decode paths so
+ * feature extraction itself can never diverge between them.
+ */
+export function extractFeatures(pcm: Float32Array, rate: number): AudioFeatures {
   const duration = pcm.length / rate;
   const frameCount = Math.max(1, Math.floor((pcm.length - FRAME) / HOP) + 1);
 

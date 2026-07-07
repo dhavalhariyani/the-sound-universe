@@ -6,7 +6,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { analyzeAudio } from "@/lib/audio/analyze";
+import { useSession } from "next-auth/react";
+import { upload } from "@vercel/blob/client";
+import type { AnalyzedAudio } from "@/lib/audio/analyze";
 import { generateSystem, type SolarSystem } from "@/lib/universe/systemGenerator";
 import { saveRecord, type SoundRecord } from "@/lib/store/persistence";
 import {
@@ -17,7 +19,40 @@ import {
   type LiveSession,
 } from "@/lib/audio/live";
 
-type Phase = "idle" | "analyzing" | "error";
+type Phase = "idle" | "uploading" | "error";
+
+/** Analysis always runs server-side now — the one path new sounds go through. */
+async function analyzeViaApi(blob: Blob): Promise<AnalyzedAudio> {
+  const res = await fetch("/api/analyze", { method: "POST", body: blob });
+  if (!res.ok) {
+    const { error } = await res.json().catch(() => ({ error: null }));
+    throw new Error(error || "Could not analyze audio.");
+  }
+  return res.json();
+}
+
+/**
+ * Signed-in persistence: upload straight to Blob (no function body-size
+ * limit), then let the server re-derive features from the stored bytes
+ * rather than trusting client-supplied ones — the server never trusts a
+ * client's analysis of what it's uploading.
+ */
+async function saveRemote(blob: Blob, seedHex: string): Promise<SoundRecord> {
+  const { url } = await upload(`recordings/${seedHex}`, blob, {
+    access: "public",
+    handleUploadUrl: "/api/sounds/upload-url",
+  });
+  const res = await fetch("/api/sounds", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ blobUrl: url, mimeType: blob.type || "audio/webm" }),
+  });
+  if (!res.ok) {
+    const { error } = await res.json().catch(() => ({ error: null }));
+    throw new Error(error || "Could not save your sound.");
+  }
+  return res.json();
+}
 
 export function SoundDrop({
   onBorn,
@@ -27,6 +62,7 @@ export function SoundDrop({
   /** Called with live levels when a mic session starts, null when it ends. */
   onLive: (levels: LiveLevels | null) => void;
 }) {
+  const { data: authSession } = useSession();
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
@@ -55,11 +91,17 @@ export function SoundDrop({
 
   const ingest = useCallback(
     async (blob: Blob) => {
-      setPhase("analyzing");
+      setPhase("uploading");
       setError("");
       try {
-        const { features, seedHex } = await analyzeAudio(blob);
-        const record = await saveRecord(seedHex, features, blob);
+        const { features, seedHex } = await analyzeViaApi(blob);
+        // Persist-only gate: signing in only affects WHERE this is saved
+        // (server vs. this browser) — anonymous visitors keep full local
+        // persistence exactly as before, no account required to create or
+        // keep a galaxy.
+        const record = authSession?.user
+          ? await saveRemote(blob, seedHex)
+          : await saveRecord(seedHex, features, blob);
         onBorn(generateSystem(features, seedHex), record);
         setPhase("idle");
       } catch (e) {
@@ -67,7 +109,7 @@ export function SoundDrop({
         setPhase("error");
       }
     },
-    [onBorn]
+    [onBorn, authSession]
   );
 
   const startRecording = useCallback(async () => {
@@ -113,7 +155,7 @@ export function SoundDrop({
       <header className="brand">the sound universe</header>
 
       <div className="dock">
-        {phase === "analyzing" ? (
+        {phase === "uploading" ? (
           <div className="status">condensing matter…</div>
         ) : recording ? (
           <>
