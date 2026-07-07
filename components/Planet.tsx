@@ -10,7 +10,7 @@ import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Planet as PlanetData } from "@/lib/universe/systemGenerator";
-import { planetVisualRadius } from "@/lib/universe/systemGenerator";
+import { planetPositionAt, planetVisualRadius } from "@/lib/universe/systemGenerator";
 import { SIMPLEX_3D } from "@/lib/shaders/noise.glsl";
 
 const PLANET_VERT = /* glsl */ `
@@ -60,7 +60,15 @@ const PLANET_FRAG = /* glsl */ `
   }
 `;
 
-export function Planet({ planet, epoch }: { planet: PlanetData; epoch: number }) {
+export function Planet({
+  planet,
+  epoch,
+  onSelect,
+}: {
+  planet: PlanetData;
+  epoch: number;
+  onSelect?: () => void;
+}) {
   const group = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
   const matRef = useRef<THREE.ShaderMaterial>(null);
@@ -80,12 +88,7 @@ export function Planet({ planet, epoch }: { planet: PlanetData; epoch: number })
   useFrame((state) => {
     const t = epoch + state.clock.elapsedTime;
     if (group.current) {
-      const angle = planet.phase0 + (2 * Math.PI * t) / planet.periodS;
-      group.current.position.set(
-        Math.cos(angle) * planet.orbitWorld,
-        Math.sin(angle) * planet.orbitWorld * Math.sin(planet.inclination),
-        Math.sin(angle) * planet.orbitWorld
-      );
+      group.current.position.set(...planetPositionAt(planet, t));
       // The star sits at the system origin — light comes from -position.
       if (matRef.current) {
         matRef.current.uniforms.uLightDir.value
@@ -111,7 +114,16 @@ export function Planet({ planet, epoch }: { planet: PlanetData; epoch: number })
   return (
     <group ref={group}>
       <group ref={body}>
-        <mesh>
+        <mesh
+          onClick={
+            onSelect
+              ? (e) => {
+                  e.stopPropagation();
+                  onSelect();
+                }
+              : undefined
+          }
+        >
           <sphereGeometry args={[radius, 48, 48]} />
           <shaderMaterial
             ref={matRef}

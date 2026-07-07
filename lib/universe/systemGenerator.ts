@@ -216,3 +216,17 @@ function makePlanet(
 export function planetVisualRadius(p: Planet): number {
   return 0.05 + Math.sqrt(p.radiusEarth) * 0.045;
 }
+
+/**
+ * Analytic position of a planet at time t (seconds since system birth),
+ * relative to its star. Orbits are pure functions of time — the renderer and
+ * the camera can both ask where a world is without simulating anything.
+ */
+export function planetPositionAt(p: Planet, t: number): [number, number, number] {
+  const angle = p.phase0 + (2 * Math.PI * t) / p.periodS;
+  return [
+    Math.cos(angle) * p.orbitWorld,
+    Math.sin(angle) * p.orbitWorld * Math.sin(p.inclination),
+    Math.sin(angle) * p.orbitWorld,
+  ];
+}

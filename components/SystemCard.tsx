@@ -29,10 +29,12 @@ const TYPE_LABEL: Record<string, string> = {
 export function SystemCard({
   system,
   bornAt,
+  onSelectPlanet,
   onClose,
 }: {
   system: SolarSystem;
   bornAt: number;
+  onSelectPlanet?: (index: number) => void;
   onClose: () => void;
 }) {
   const [playing, setPlaying] = useState(false);
@@ -88,7 +90,12 @@ export function SystemCard({
       </dl>
       <div className="worlds">
         {system.planets.map((p, i) => (
-          <div className="world" key={i}>
+          <button
+            className="world world-link"
+            key={i}
+            onClick={() => onSelectPlanet?.(i)}
+            title="visit this world"
+          >
             <span
               className="world-dot"
               style={{
@@ -101,7 +108,7 @@ export function SystemCard({
               {p.moons.length > 0 && ` · ${p.moons.length} moon${p.moons.length === 1 ? "" : "s"}`}
               {p.rings && " · rings"}
             </span>
-          </div>
+          </button>
         ))}
         {system.belt && (
           <div className="world">

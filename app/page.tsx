@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { SoundDrop } from "@/components/SoundDrop";
 import { SystemCard } from "@/components/SystemCard";
+import { PlanetCard } from "@/components/PlanetCard";
 import { Navigator } from "@/components/Navigator";
 import { Discoveries } from "@/components/Discoveries";
 import { generateSystem, type SolarSystem } from "@/lib/universe/systemGenerator";
@@ -11,7 +12,7 @@ import { galaxyFromRecords, systemPosition } from "@/lib/universe/galaxyGenerato
 import { loadRecords, type SoundRecord } from "@/lib/store/persistence";
 import { computeLinks } from "@/lib/universe/similarity";
 import type { LiveLevels } from "@/lib/audio/live";
-import type { UniverseSystem } from "@/components/Universe";
+import type { PlanetSelection, UniverseSystem } from "@/components/Universe";
 
 const Universe = dynamic(
   () => import("@/components/Universe").then((m) => m.Universe),
@@ -28,6 +29,7 @@ export default function Home() {
   const [overview, setOverview] = useState(false);
   const [live, setLive] = useState<LiveLevels | null>(null);
   const [warpKey, setWarpKey] = useState(0);
+  const [selectedPlanet, setSelectedPlanet] = useState<PlanetSelection | null>(null);
 
   // Rebuild everything from persisted records — the universe never forgets.
   useEffect(() => {
@@ -66,7 +68,14 @@ export default function Home() {
   const handleWarp = useCallback((seedHex: string) => {
     setFocusSeed(seedHex);
     setOverview(false);
+    setSelectedPlanet(null);
     setWarpKey((k) => k + 1); // instant travel, not a lerp
+  }, []);
+
+  const handleSelectPlanet = useCallback((seedHex: string, index: number) => {
+    setFocusSeed(seedHex);
+    setOverview(false);
+    setSelectedPlanet({ seedHex, index });
   }, []);
 
   const handleBorn = useCallback((_system: SolarSystem, record: SoundRecord) => {
@@ -80,6 +89,7 @@ export default function Home() {
   const handleSelect = useCallback((seedHex: string) => {
     setFocusSeed(seedHex);
     setOverview(false);
+    setSelectedPlanet(null);
   }, []);
 
   const focused = entries.find((e) => e.record.seedHex === focusSeed);
@@ -94,7 +104,9 @@ export default function Home() {
         live={live}
         links={links}
         warpKey={warpKey}
+        selectedPlanet={selectedPlanet}
         onSelect={handleSelect}
+        onSelectPlanet={handleSelectPlanet}
         onWarp={handleWarp}
       />
       <SoundDrop onBorn={handleBorn} onLive={setLive} />
@@ -115,10 +127,18 @@ export default function Home() {
           }}
         />
       )}
-      {focused && !overview && !live && (
+      {focused && !overview && !live && selectedPlanet && (
+        <PlanetCard
+          planet={focused.system.planets[selectedPlanet.index]}
+          system={focused.system}
+          onBack={() => setSelectedPlanet(null)}
+        />
+      )}
+      {focused && !overview && !live && !selectedPlanet && (
         <SystemCard
           system={focused.system}
           bornAt={focused.record.createdAt}
+          onSelectPlanet={(i) => handleSelectPlanet(focused.record.seedHex, i)}
           onClose={() => setFocusSeed(null)}
         />
       )}

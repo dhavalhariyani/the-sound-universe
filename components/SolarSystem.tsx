@@ -77,18 +77,93 @@ function Belt({ inner, outer, count, seed }: { inner: number; outer: number; cou
   );
 }
 
-export function SolarSystem({ system, epoch }: { system: SystemData; epoch: number }) {
+/** Distance at which full detail streams in / falls back to an impostor. */
+const LOD_ENTER = 70;
+const LOD_EXIT = 90;
+
+/** Shared soft radial-glow texture for impostor sprites. */
+let glowTexture: THREE.Texture | null = null;
+function getGlowTexture(): THREE.Texture {
+  if (!glowTexture) {
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const g = canvas.getContext("2d")!;
+    const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.25, "rgba(255,255,255,0.6)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    glowTexture = new THREE.CanvasTexture(canvas);
+  }
+  return glowTexture;
+}
+
+/**
+ * Far-away stand-in: one additive glow billboard, no planets, no orbit math.
+ * Thousands of these cost almost nothing.
+ */
+function StarImpostor({ evolved, star }: { evolved: EvolvedStar; star: SystemData["star"] }) {
+  const color = useMemo(() => {
+    const [r, g, b] = evolved.stage === "black-hole" ? [0.6, 0.4, 0.9] : star.color;
+    return new THREE.Color(r, g, b);
+  }, [evolved.stage, star.color]);
+  const scale = Math.min(
+    4.5,
+    1.2 + Math.pow(star.luminosity, 0.22) * (evolved.stage === "black-hole" ? 0.3 : 0.8)
+  );
+
+  return (
+    <sprite scale={[scale, scale, 1]}>
+      <spriteMaterial
+        map={getGlowTexture()}
+        color={color}
+        transparent
+        opacity={0.9}
+        blending={THREE.AdditiveBlending}
+        depthWrite={false}
+      />
+    </sprite>
+  );
+}
+
+export function SolarSystem({
+  system,
+  epoch,
+  onSelectPlanet,
+}: {
+  system: SystemData;
+  epoch: number;
+  onSelectPlanet?: (index: number) => void;
+}) {
   // Evolve the star from its age; re-evaluate twice a second so slow stages
   // are cheap but supernova flashes still animate.
   const [evolved, setEvolved] = useState<EvolvedStar>(() =>
     evolveStar(system.star, epoch * YEARS_PER_SECOND)
   );
-  const lastEval = useRef(0);
+  // Level of detail: distant systems render as a single glow sprite; full
+  // detail streams in as the camera approaches (with hysteresis so systems
+  // don't flicker at the boundary).
+  const [detailed, setDetailed] = useState(false);
+  const lastEval = useRef(-10);
+  const systemPos = useMemo(() => new THREE.Vector3(...system.position), [system.position]);
+
   useFrame((state) => {
-    if (state.clock.elapsedTime - lastEval.current < 0.5) return;
+    if (state.clock.elapsedTime - lastEval.current < 0.35) return;
     lastEval.current = state.clock.elapsedTime;
     setEvolved(evolveStar(system.star, (epoch + state.clock.elapsedTime) * YEARS_PER_SECOND));
+    const dist = state.camera.position.distanceTo(systemPos);
+    setDetailed((d) => (d ? dist < LOD_EXIT : dist < LOD_ENTER));
   });
+
+  if (!detailed) {
+    return (
+      <group position={system.position}>
+        <StarImpostor evolved={evolved} star={system.star} />
+      </group>
+    );
+  }
 
   return (
     <group position={system.position}>
@@ -105,7 +180,12 @@ export function SolarSystem({ system, epoch }: { system: SystemData; epoch: numb
         <OrbitLine key={`o${i}`} radius={p.orbitWorld} inclination={p.inclination} />
       ))}
       {system.planets.map((p, i) => (
-        <Planet key={i} planet={p} epoch={epoch} />
+        <Planet
+          key={i}
+          planet={p}
+          epoch={epoch}
+          onSelect={onSelectPlanet ? () => onSelectPlanet(i) : undefined}
+        />
       ))}
       {system.belt && (
         <Belt

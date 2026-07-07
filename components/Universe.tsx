@@ -14,6 +14,7 @@ import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { sfc32 } from "@/lib/universe/prng";
 import type { SolarSystem as SystemData } from "@/lib/universe/systemGenerator";
+import { planetPositionAt } from "@/lib/universe/systemGenerator";
 import type { Galaxy as GalaxyData } from "@/lib/universe/galaxyGenerator";
 import type { LiveLevels } from "@/lib/audio/live";
 import type { Link } from "@/lib/universe/similarity";
@@ -21,6 +22,7 @@ import { SolarSystem } from "./SolarSystem";
 import { Galaxy } from "./Galaxy";
 import { LiveForge } from "./LiveForge";
 import { CosmicWeb } from "./CosmicWeb";
+import { DistantGalaxies } from "./DistantGalaxies";
 
 /** Where new matter condenses during a live session: above the galactic core. */
 export const FORGE_POSITION: [number, number, number] = [0, 55, 0];
@@ -29,6 +31,11 @@ export interface UniverseSystem {
   system: SystemData;
   /** Age of the system in seconds at page load. */
   epoch: number;
+}
+
+export interface PlanetSelection {
+  seedHex: string;
+  index: number;
 }
 
 /** Fixed-seed distant starfield — the cosmic background, same for everyone. */
@@ -79,11 +86,17 @@ function Background() {
  */
 function CameraRig({
   focus,
+  focusFn,
+  approach,
   overview,
   overviewDistance,
   warpKey,
 }: {
   focus: [number, number, number] | null;
+  /** Dynamic focus (e.g. a planet moving on its orbit), evaluated per frame. */
+  focusFn: ((elapsed: number) => [number, number, number]) | null;
+  /** Viewing distance to settle at when traveling to the focus. */
+  approach: number;
   overview: boolean;
   overviewDistance: number;
   warpKey: number;
@@ -101,10 +114,11 @@ function CameraRig({
     camera.position.copy(dest.clone().add(new THREE.Vector3(6, 4, 16)));
   }, [warpKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const c = controls.current;
     if (!c) return;
     idleTime.current += delta;
+    const focusNow = focusFn ? focusFn(state.clock.elapsedTime) : focus;
 
     if (overview) {
       const lerp = 1 - Math.pow(0.001, delta);
@@ -116,15 +130,15 @@ function CameraRig({
         dir.normalize();
         camera.position.lerp(c.target.clone().add(dir.multiplyScalar(overviewDistance)), lerp * 0.7);
       }
-    } else if (focus) {
-      target.current.set(...focus);
+    } else if (focusNow) {
+      target.current.set(...focusNow);
       const lerp = 1 - Math.pow(0.001, delta); // frame-rate independent ease
       c.target.lerp(target.current, lerp);
       // Keep a respectful viewing distance while traveling.
       const dist = camera.position.distanceTo(c.target);
-      if (dist > 26) {
+      if (dist > approach * 1.2) {
         const dir = camera.position.clone().sub(c.target).normalize();
-        camera.position.lerp(c.target.clone().add(dir.multiplyScalar(22)), lerp * 0.8);
+        camera.position.lerp(c.target.clone().add(dir.multiplyScalar(approach)), lerp * 0.8);
       }
     } else if (idleTime.current > 2) {
       const drift = Math.min(1, (idleTime.current - 2) / 6) * delta;
@@ -138,7 +152,7 @@ function CameraRig({
       enableDamping
       dampingFactor={0.04}
       rotateSpeed={0.4}
-      minDistance={1.5}
+      minDistance={0.4}
       maxDistance={1200}
       onStart={() => (idleTime.current = 0)}
     />
@@ -153,7 +167,9 @@ export function Universe({
   live,
   links,
   warpKey,
+  selectedPlanet,
   onSelect,
+  onSelectPlanet,
   onWarp,
 }: {
   systems: UniverseSystem[];
@@ -163,7 +179,9 @@ export function Universe({
   live: LiveLevels | null;
   links: Link[];
   warpKey: number;
+  selectedPlanet: PlanetSelection | null;
   onSelect: (seedHex: string) => void;
+  onSelectPlanet: (seedHex: string, index: number) => void;
   onWarp: (seedHex: string) => void;
 }) {
   const focus = useMemo(() => {
@@ -172,9 +190,22 @@ export function Universe({
     return hit ? hit.system.position : null;
   }, [systems, focusSeed, live]);
 
+  // A selected planet is a moving target: track it along its analytic orbit.
+  const focusFn = useMemo(() => {
+    if (live || !selectedPlanet) return null;
+    const hit = systems.find((s) => s.system.seedHex === selectedPlanet.seedHex);
+    const planet = hit?.system.planets[selectedPlanet.index];
+    if (!hit || !planet) return null;
+    const [sx, sy, sz] = hit.system.position;
+    return (elapsed: number): [number, number, number] => {
+      const [px, py, pz] = planetPositionAt(planet, hit.epoch + elapsed);
+      return [sx + px, sy + py, sz + pz];
+    };
+  }, [systems, selectedPlanet, live]);
+
   return (
     <Canvas
-      camera={{ position: [0, 4, 18], fov: 55, near: 0.1, far: 4000 }}
+      camera={{ position: [0, 4, 18], fov: 55, near: 0.1, far: 6000 }}
       gl={{ antialias: true }}
       style={{ position: "fixed", inset: 0, background: "#02020a" }}
     >
@@ -182,6 +213,7 @@ export function Universe({
       <fog attach="fog" args={["#02020a", 700, 2400]} />
       <ambientLight intensity={0.04} />
       <Background />
+      <DistantGalaxies />
       {galaxy && <Galaxy galaxy={galaxy} />}
       <CosmicWeb links={links} onWarp={onWarp} />
       {live && <LiveForge levels={live} position={FORGE_POSITION} />}
@@ -195,11 +227,17 @@ export function Universe({
           onPointerOver={() => (document.body.style.cursor = "pointer")}
           onPointerOut={() => (document.body.style.cursor = "auto")}
         >
-          <SolarSystem system={system} epoch={epoch} />
+          <SolarSystem
+            system={system}
+            epoch={epoch}
+            onSelectPlanet={(i) => onSelectPlanet(system.seedHex, i)}
+          />
         </group>
       ))}
       <CameraRig
         focus={focus}
+        focusFn={focusFn}
+        approach={focusFn ? 2.2 : 22}
         overview={overview && !live}
         overviewDistance={(galaxy?.radius ?? 260) * 1.8}
         warpKey={warpKey}

@@ -277,6 +277,23 @@ body {
   font-size: 12px;
 }
 
+.world-link {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  width: calc(100% + 12px);
+}
+
+.world-link:hover {
+  background: rgba(30, 40, 90, 0.4);
+  border-color: rgba(140, 160, 255, 0.25);
+}
+
 .world-dot {
   width: 9px;
   height: 9px;
